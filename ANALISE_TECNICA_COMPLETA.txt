@@ -1,0 +1,925 @@
+================================================================================
+  GFI — GESTÃO DE INVESTIMENTOS
+  ANÁLISE TÉCNICA E FUNCIONAL COMPLETA
+  Gerado em: 25/05/2026
+================================================================================
+
+
+────────────────────────────────────────────────────────────────────────────────
+1. VISÃO GERAL DO PROJETO
+────────────────────────────────────────────────────────────────────────────────
+
+O QUE O PROJETO FAZ
+  O GFI (Gestão de Investimentos) é uma plataforma web de controle e gestão de
+  investimentos financeiros de clientes, operada por uma empresa gestora (a GFI).
+  O sistema permite que administradores cadastrem clientes, registrem os rendimentos
+  mensais de cada um (os "fechamentos"), calculem taxas de gestão, saques e
+  reinvestimentos, e gerem relatórios detalhados. Os próprios clientes têm acesso
+  a uma área exclusiva para acompanhar seu patrimônio, histórico, projeções e
+  relatórios.
+
+QUAL PROBLEMA RESOLVE
+  Gerenciar carteiras de múltiplos investidores com regras de distribuição de lucro
+  diferentes (saque parcial, reinvestimento total, estratégia personalizada), cobrar
+  taxas de forma padronizada e correta, e dar transparência ao cliente sobre a
+  evolução do seu capital — tudo isso de forma centralizada, auditável e acessível
+  de qualquer dispositivo.
+
+ATORES PRINCIPAIS
+
+  admin_master  → Administrador com acesso total ao sistema
+  admin_view    → Administrador somente leitura
+  socio_view    → Sócio com acesso ao painel admin + área do cliente
+  client        → Investidor com acesso exclusivo à sua área
+
+PRINCIPAIS MÓDULOS
+
+  - Autenticação e autorização (Firebase Auth + Firestore)
+  - Gestão de clientes (cadastro, configuração de taxas e estratégia)
+  - Fechamento mensal (registro dos rendimentos reais mês a mês)
+  - Motor de cálculo (projeções, simulações, cenários)
+  - Simulador FIFO (modelo avançado com pacotes de investimento)
+  - Área do cliente (dashboard, histórico, projeção, relatório)
+  - Auditoria (log de operações)
+  - Exportação (PDF e Excel)
+
+
+────────────────────────────────────────────────────────────────────────────────
+2. ESTRUTURA DO PROJETO
+────────────────────────────────────────────────────────────────────────────────
+
+  src/
+  ├── App.tsx               → Roteamento principal + guards de rota
+  ├── main.tsx              → Ponto de entrada, monta os Providers
+  │
+  ├── contexts/
+  │   ├── AuthContext.tsx   → Estado global de autenticação (login, logout, roles)
+  │   └── DataContext.tsx   → Estado global de dados (clientes, fechamentos, usuários)
+  │
+  ├── lib/
+  │   └── firebase.ts       → Inicialização do Firebase (Auth, Firestore, Storage)
+  │
+  ├── services/             → Camada de acesso a dados (Firestore/Firebase Auth)
+  │   ├── authService.ts    → Login, logout, criar conta, trocar senha
+  │   ├── registerService.ts→ Auto-cadastro público (atômico: Auth + Firestore)
+  │   ├── clientService.ts  → CRUD de clientes + listeners em tempo real
+  │   ├── closingService.ts → CRUD de fechamentos + validação de duplicatas + estorno
+  │   ├── userService.ts    → CRUD de usuários + criação via app secundária
+  │   ├── auditService.ts   → Logs de auditoria (atualmente desativado por flag)
+  │   ├── deleteService.ts  → Soft-delete atômico de usuários e clientes
+  │   ├── exportService.ts  → Geração de PDF e Excel
+  │   ├── documentService.ts→ Upload de documentos (Firebase Storage)
+  │   └── repairService.ts  → Utilitários de reparo de dados
+  │
+  ├── types/index.ts        → Todos os tipos e interfaces TypeScript do projeto
+  │
+  ├── utils/
+  │   ├── calculations.ts   → Motor de cálculo: mês, projeção, FIFO, cenários
+  │   ├── formatters.ts     → Formatadores (moeda, data, percentual)
+  │   ├── permissions.ts    → Helpers de permissão baseados em role
+  │   └── mockData.ts       → Seed do usuário admin_master inicial
+  │
+  ├── pages/
+  │   ├── Login.tsx         → Tela de login
+  │   ├── Register.tsx      → Auto-cadastro público
+  │   ├── Setup.tsx         → Primeiro acesso (cria admin_master)
+  │   ├── admin/            → Área administrativa (6 páginas)
+  │   └── client/           → Área do cliente (4 páginas)
+  │
+  └── components/
+      ├── common/           → Componentes reutilizáveis (Button, Input, Modal, etc.)
+      └── charts/           → Gráficos com Recharts (evolução, comparativo)
+
+RELAÇÃO ENTRE AS PARTES
+
+  main.tsx
+    └─ App.tsx (BrowserRouter)
+         └─ AuthProvider (gerencia sessão Firebase Auth)
+              └─ DataProvider (subscriptions Firestore em tempo real)
+                   └─ Routes → Pages → usam useAuth() e useData()
+                                         └─ chamam services/ diretamente
+                                              └─ leem/escrevem no Firestore
+
+  O DataContext e o AuthContext são os dois grandes hubs de estado da aplicação.
+  Todo componente de página os consome via hooks useAuth() e useData(), sem precisar
+  saber nada sobre o Firestore diretamente.
+
+
+────────────────────────────────────────────────────────────────────────────────
+3. TECNOLOGIAS E DEPENDÊNCIAS
+────────────────────────────────────────────────────────────────────────────────
+
+LINGUAGEM E RUNTIME
+  TypeScript 5.2   → Linguagem principal, tipagem estrita
+  Node.js          → Runtime para build e scripts
+
+FRONTEND
+  React 18         → Framework UI, componentes funcionais + hooks
+  React Router v6  → Roteamento SPA com rotas protegidas
+  TailwindCSS 3    → Estilização utility-first
+  tailwind-merge   → Merge inteligente de classes Tailwind
+  lucide-react     → Ícones SVG
+  recharts 2       → Gráficos (linha, barra)
+  react-hook-form  → Gerenciamento de formulários
+
+BACKEND / BANCO DE DADOS
+  Firebase Authentication → Login/logout, criação de contas
+  Cloud Firestore         → Banco de dados NoSQL em tempo real
+  Firebase Storage        → Upload de comprovantes/documentos
+  Firebase Hosting        → Deploy do frontend
+
+EXPORTAÇÃO
+  jsPDF + jspdf-autotable → Geração de PDFs
+  xlsx                    → Exportação para Excel
+  file-saver              → Download de arquivos no browser
+
+UTILITÁRIOS
+  date-fns + locale ptBR  → Manipulação e formatação de datas
+
+BUILD E TOOLING
+  Vite 5           → Bundler / dev server
+  vite-plugin-pwa  → PWA: service worker, manifest, cache offline
+  firebase-admin   → Scripts de seed/administração server-side (devDep)
+
+CONFIGURAÇÃO DO FIREBASE
+  As credenciais são carregadas de variáveis de ambiente (VITE_FIREBASE_* em
+  .env.local), nunca expostas no código-fonte. O arquivo src/lib/firebase.ts
+  inicializa os três serviços Firebase — auth, db e storage — usando pattern de
+  singleton para evitar reinicialização em HMR.
+
+
+────────────────────────────────────────────────────────────────────────────────
+4. ARQUITETURA DO SISTEMA
+────────────────────────────────────────────────────────────────────────────────
+
+PADRÃO ARQUITETURAL
+  O projeto segue uma arquitetura de SPA (Single Page Application) com separação
+  clara em camadas:
+
+  ┌─────────────────────────────────┐
+  │  CAMADA DE APRESENTAÇÃO         │
+  │  pages/ + components/           │
+  │  (React, Tailwind, Recharts)    │
+  ├─────────────────────────────────┤
+  │  CAMADA DE ESTADO GLOBAL        │
+  │  contexts/ (Auth + Data)        │
+  │  (React Context + useState)     │
+  ├─────────────────────────────────┤
+  │  CAMADA DE SERVIÇO              │
+  │  services/ (CRUD + validações)  │
+  ├─────────────────────────────────┤
+  │  CAMADA DE INFRAESTRUTURA       │
+  │  lib/firebase.ts                │
+  │  Firebase Auth + Firestore      │
+  └─────────────────────────────────┘
+
+COMO OS DADOS CIRCULAM
+
+  Leitura em tempo real (admins):
+    Firestore → onSnapshot() → DataContext.setClients/setClosings → componente re-renderiza
+
+  Leitura restrita (cliente):
+    Firestore (doc próprio) → onSnapshot() → DataContext → apenas dados do próprio cliente
+
+  Escrita:
+    Componente → addClient()/addClosing() no DataContext
+              → service faz addDoc/updateDoc no Firestore
+              → onSnapshot dispara → estado atualizado automaticamente
+
+  Autenticação:
+    Login → signInWithEmailAndPassword → onAuthStateChanged
+          → getUserProfile(uid) do Firestore
+          → setUser() no AuthContext → rotas protegidas desbloqueadas
+
+PROTEÇÃO DE ROTAS EM DUAS CAMADAS
+
+  1. Frontend (RequireAuth em App.tsx):
+     Verifica isAuthenticated e role antes de renderizar
+
+  2. Firestore Rules (firestore.rules):
+     Regras server-side impedem acesso direto a dados não autorizados,
+     independentemente do frontend
+
+
+────────────────────────────────────────────────────────────────────────────────
+5. REGRAS DE NEGÓCIO (DETALHAMENTO COMPLETO)
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R01: Fee mensal incide sobre retorno bruto, não sobre o capital
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts — calculateMonthData()
+  Descrição   : A taxa de gestão mensal percentual é calculada sobre o RENDIMENTO
+                BRUTO do mês, não sobre o capital investido.
+  Condições   : Quando monthlyFeeFixed não está definido ou é zero
+  Resultado   : monthlyFee = grossReturn × (monthlyFeePercent / 100)
+
+  Trecho relevante:
+    const monthlyFee = monthlyFeeFixed != null
+      ? monthlyFeeFixed
+      : grossReturn * (monthlyFeePercent / 100)
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R02: Fee fixo tem prioridade absoluta sobre fee percentual
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts — calculateMonthData()
+  Descrição   : Se o cliente tem um fee fixo em R$ configurado, este substitui
+                completamente o percentual, independentemente do valor do retorno.
+  Condições   : monthlyFeeFixed != null (e implicitamente > 0)
+  Resultado   : O fee percentual é ignorado; o valor fixo é usado diretamente.
+  Exemplo     : Cliente com monthlyFeeFixed = 500. Independente do retorno ser
+                R$ 5.000 ou R$ 50.000, a GFI recebe exatamente R$ 500.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R03: Taxa da plataforma incide APENAS sobre o saque
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts — calculateMonthData()
+  Descrição   : A taxa da plataforma (platformFeePercent) é cobrada exclusivamente
+                sobre o valor bruto destinado ao saque do cliente. O reinvestimento
+                nunca sofre essa taxa.
+  Condições   : Sempre que withdrawalGross > 0
+  Resultado   :
+    platformFee     = withdrawalGross × (platformFeePercent / 100)
+    clientWithdrawal = withdrawalGross - platformFee
+
+  Exemplo prático:
+    Retorno líquido = R$ 10.000. Estratégia 40/60 → saque bruto = R$ 4.000.
+    Com platformFeePercent = 10% → taxa plataforma = R$ 400
+    → cliente recebe R$ 3.600. O reinvestimento de R$ 6.000 não é taxado.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R04: Performance fee sempre zero (campo legado)
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts — calculateMonthData()
+  Descrição   : O campo performanceFeePercent existe nas interfaces e no banco por
+                backward compatibility, mas a implementação atual sempre retorna
+                performanceFee = 0. Dados históricos com esse campo preenchido não
+                são recalculados.
+  Trecho      : const performanceFee = 0  // Performance removida — sempre zero
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R05: Cliente recebe apenas o saque líquido
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts
+  Descrição   : O saque bruto já inclui a taxa de plataforma. O cliente recebe
+                apenas o saque líquido = withdrawalGross - platformFee.
+  Resultado   : clientWithdrawal = withdrawalGross - platformFee
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R06: Capital final só cresce com reinvestimento
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts
+  Descrição   : Saques e taxas não reduzem o capital base. O capital só muda quando
+                há reinvestimento.
+  Resultado   : finalCapital = capitalBase + reinvestment
+  Implicação  : Um cliente com estratégia total_withdrawal (saque total) mantém o
+                capital base estável indefinidamente, pois nunca reinveste nada.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R07: Recálculo do fee ao alterar retorno realizado no fechamento
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/pages/admin/Closing.tsx (comportamento do formulário)
+  Descrição   : Quando o administrador altera o campo "retorno realizado" no formulário
+                de fechamento, o fee mensal percentual é recalculado usando o retorno
+                realizado (não o projetado). Isso garante que a cobrança reflita o
+                rendimento real do mês.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R08: Status "completed" atualiza capital do cliente
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/contexts/DataContext.tsx — addClosing() e updateClosing()
+  Descrição   : Quando um fechamento é salvo com status = 'completed', o sistema
+                atualiza o campo currentCapital do cliente com o novo valor de
+                capital apurado no fechamento (capitalAfterClosing).
+  Condições   : data.status === 'completed'
+  Resultado   : O capital do cliente é atualizado automaticamente no Firestore.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R09: Saque fixo FIFO informado como valor líquido
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts — resolveStrategy() caso fixed_withdrawal
+  Descrição   : No simulador FIFO, o saque fixo é informado pelo usuário como valor
+                LÍQUIDO desejado. O sistema converte automaticamente para bruto.
+  Fórmula     : grossNeeded = fixedWithdrawal / (1 - 0.10) = fixedWithdrawal / 0.90
+  Resultado   : Se o income do mês for menor que o bruto necessário, saca apenas o
+                que há disponível.
+
+  Trecho:
+    const grossNeeded = base / (1 - FIFO_WITHDRAWAL_TAX)
+    const gross = Math.min(income, grossNeeded)
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R10: Amortização FIFO — pacotes mais antigos primeiro
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts — applyFifo()
+  Descrição   : A cada mês, o rendimento total gerado pelos pacotes ativos é
+                aplicado aos pacotes em ordem cronológica (FIFO — mais antigo primeiro),
+                até esgotar o rendimento do mês.
+
+  Trecho:
+    function applyFifo(packages, income) {
+      let left = income
+      return packages.map(p => {
+        if (p.status === 'finalized' || left <= 0) return p
+        if (left >= p.remaining) {
+          left -= p.remaining
+          p.status = 'finalized'   // pacote finalizado
+        } else {
+          p.remaining -= left
+          left = 0
+        }
+        return p
+      })
+    }
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R11: Pacote FIFO finalizado quando amortizado >= teto
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts — applyFifo() + buyPackages()
+  Descrição   : Um pacote é finalizado quando a soma das amortizações acumuladas
+                atinge o teto (value × 2,5). Após finalizado, para de gerar rendimento.
+  Exemplo     : Pacote de $1.000 → teto = $2.500. Após receber $2.500 em amortizações
+                ao longo dos meses, o pacote sai da lista ativa.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R12: Caixa pendente aguarda acúmulo para novo pacote
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/calculations.ts — buyPackages()
+  Descrição   : Dinheiro para reinvestimento que não atinge a menor denominação
+                ($100) fica acumulado como pendingCash e é combinado com o próximo
+                rendimento quando possível comprar um novo pacote.
+  Denominações: $1.000 | $600 | $100 (greedy: tenta maior primeiro)
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R13: Auto-cadastro cria cliente com status "pending"
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/services/registerService.ts — selfRegister()
+  Descrição   : Quando um novo investidor se cadastra pela tela pública /register,
+                o sistema cria atomicamente (via writeBatch) um documento em users/
+                e outro em clients/. O cliente nasce com status 'pending' e taxas
+                zeradas. O administrador precisa ativar e configurar manualmente.
+  Segurança   : A senha NUNCA é salva no Firestore. O role é sempre fixado como
+                'client'. O status inicial é sempre 'pending'.
+
+  Trecho:
+    const clientPayload = {
+      status: 'pending',      // admin ativa depois
+      grossReturnPercent: 0,  // admin configura depois
+      platformFeePercent: 0,
+      monthlyFeePercent:  0,
+      role: 'client',         // jamais admin
+    }
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R14: Criação de usuário admin não desloga o admin atual
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/services/userService.ts — adminCreateUser()
+  Descrição   : Para criar um novo usuário no Firebase Auth sem deslogar o
+                administrador logado, o sistema inicializa uma segunda instância
+                do Firebase App temporária, cria o usuário nela e depois destroi
+                a instância.
+
+  Trecho:
+    const secondaryApp = initializeApp(mainApp.options, secondaryAppName)
+    const secondaryAuth = getAuth(secondaryApp)
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password)
+    // ...
+    await deleteApp(secondaryApp)  // limpa a instância
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R15: Soft-delete atômico usuário + cliente vinculado
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/services/deleteService.ts — softDeleteUserAndLinkedClient()
+  Descrição   : Ao excluir um usuário, se ele tiver um clientId vinculado, o cliente
+                correspondente também é inativado na mesma operação de batch. Os dados
+                não são fisicamente excluídos — campos isDeleted, deletedAt, deletedBy
+                são setados.
+  Motivo      : Preservar histórico de fechamentos e auditoria.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R16: Proibição de fechamento duplicado concluído
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/services/closingService.ts — checkDuplicateCompleted()
+                + createClosing() + updateClosing()
+  Descrição   : O sistema impede que exista mais de um fechamento com
+                status = 'completed' para o mesmo cliente no mesmo mês de referência.
+  Condições   : Ao criar ou atualizar um fechamento para status = 'completed'
+  Resultado   : Lança Error com mensagem de que já existe e orienta usar retificação.
+
+  Trecho:
+    if (data.status === 'completed') {
+      const hasDuplicate = await checkDuplicateCompleted(data.clientId, data.referenceMonth)
+      if (hasDuplicate) {
+        throw new Error(
+          `Já existe um fechamento concluído para ${data.clientId} em
+           ${data.referenceMonth}. Use retificação.`
+        )
+      }
+    }
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R17: Retificação de fechamento segue protocolo formal
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/services/closingService.ts — rectifyClosing()
+  Descrição   : Não é possível simplesmente sobrescrever um fechamento concluído.
+                A retificação segue um protocolo formal: o fechamento original é
+                marcado com status 'review', e um novo fechamento é criado com
+                isRectification: true e referência ao ID original.
+  Fluxo       :
+    1. Original: status → 'review'
+    2. Novo: isRectification = true, rectifiesClosingId = originalId,
+             status = 'completed'
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R18: Estorno somente do fechamento mais recente concluído
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/services/closingService.ts — reverseOrCancelClosing()
+  Descrição   : Um fechamento 'completed' só pode ser estornado se for o mais
+                recente do cliente. Isso preserva a integridade cronológica do capital.
+  Quando é estorno (completed)   : status → 'reversed', capital do cliente revertido
+  Quando é cancelamento (outros) : status → 'cancelled', sem alteração de capital
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R19: Usuário inativo não consegue logar (verificação pós-Auth)
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/contexts/AuthContext.tsx — listener onAuthStateChanged
+  Descrição   : Mesmo que o Firebase Auth aceite as credenciais, o sistema verifica
+                se o perfil no Firestore tem active === true. Se o campo for false,
+                o sistema faz sign-out imediato.
+
+  Trecho:
+    const profile = await getUserProfile(firebaseUser.uid)
+    if (profile && profile.active) {
+      setUser(profile)
+    } else {
+      await firebaseSignOut()  // usuário inativo → logout forçado
+      setUser(null)
+    }
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R20: Role socio_view tem dupla visão (admin + cliente)
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/types/index.ts, src/contexts/AuthContext.tsx, firestore.rules
+  Descrição   : O role socio_view é especial: tem acesso ao painel administrativo
+                (como admin_view, somente leitura) E à área do cliente (por ter
+                clientId). Isso permite que um sócio da gestora veja dados gerais
+                e também seu próprio investimento.
+
+  Verificação:
+    isAdminView: user.role === 'admin_view' || user.role === 'socio_view' || ...
+    isClient   : user.role === 'client'     || user.role === 'socio_view' || ...
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R21: admin_view tem acesso somente leitura estrito
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/utils/permissions.ts, firestore.rules
+  Descrição   : admin_view pode visualizar clientes, fechamentos e extrato, mas
+                NÃO pode criar, editar ou excluir nenhum registro.
+
+  Verificação no código:
+    export function canWrite(role) {
+      return role === 'admin_master'  // somente master escreve
+    }
+
+  No Firestore:
+    allow create, update: if isAdminMaster()  // para closings e clients
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R22: Controle de acesso em dupla camada (frontend + Firestore Rules)
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/contexts/AuthContext.tsx + firestore.rules
+  Descrição   : As permissões são verificadas em dois níveis independentes.
+
+  Nível 1 — Frontend (UX):
+    O AuthContext expõe isAdminMaster, isAdminView, isClient, isAdmin
+    para que os componentes mostrem/escondam elementos da interface.
+
+  Nível 2 — Firestore Rules (segurança real):
+    Regras de segurança do Firestore bloqueiam qualquer acesso não autorizado,
+    mesmo que alguém contorne o frontend.
+
+  Exemplo (regra de clients no Firestore):
+    match /clients/{clientId} {
+      allow read: if isAdmin() ||
+        (isClient() && userDoc().clientId == clientId);  // cliente lê apenas o próprio
+      allow update, delete: if isAdminMaster();           // somente master escreve
+      allow create: if isAdminMaster() ||
+        (isAuthenticated() &&
+         request.resource.data.userId == request.auth.uid &&
+         !exists(/databases/$(database)/documents/users/$(request.auth.uid)));
+    }
+    
+  A última cláusula de create permite o auto-cadastro público: um usuário
+  autenticado pode criar UM ÚNICO documento de cliente apontando para si mesmo,
+  APENAS se ainda não tiver perfil no Firestore.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R23: Agenda de mêsversários compara apenas o dia de entryDate
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/pages/admin/Dashboard.tsx
+  Descrição   : A agenda compara o DIA de entryDate de cada cliente ativo com
+                os próximos 60 dias (e últimos 2). Clientes inativos não aparecem.
+                Serve para o gestor saber quais clientes terão rendimento esperado
+                em cada data do calendário.
+
+────────────────────────────────────────────────────────────────────────────────
+REGRA R24: Logs de auditoria desativados por flag de configuração
+────────────────────────────────────────────────────────────────────────────────
+  Onde está   : src/services/auditService.ts
+  Descrição   : A constante ENABLE_AUDIT_LOGS = false desativa completamente a
+                escrita de logs de auditoria no Firestore. Todos os métodos de
+                escrita tornam-se no-ops silenciosos.
+
+  PONTO DE ATENÇÃO: Com ENABLE_AUDIT_LOGS = false, nenhuma ação (criação de
+  cliente, fechamento, exclusão) é registrada no log de auditoria. O histórico
+  de quem fez o quê está sendo perdido. Recomenda-se ativar após validar o
+  custo de leituras no Firestore.
+
+
+────────────────────────────────────────────────────────────────────────────────
+6. MOTOR DE CÁLCULO — DETALHAMENTO
+────────────────────────────────────────────────────────────────────────────────
+
+O coração do sistema é a função calculateMonthData() em src/utils/calculations.ts.
+Ela recebe os parâmetros de um cliente e retorna todos os valores financeiros de
+um único mês.
+
+ORDEM DE CÁLCULO (FLUXO COMPLETO)
+
+  capitalBase
+      │
+      ├─ × grossReturnPercent%              → grossReturn
+      │
+      ├─ grossReturn × monthlyFeePercent%   → monthlyFee
+      │   (OU monthlyFeeFixed, se definido)
+      │
+      ├─ grossReturn - monthlyFee           → netProfit
+      │
+      ├─ max(0, netProfit)                  → netProfitAfterManagement
+      │
+      ├─ estratégia  →  withdrawalGross + reinvestment
+      │     40_60           : 40% / 60%
+      │     100_12months    : meses 1-12 → 100% reinvest.; mês 13+ → 40/60
+      │     100_60months    : 100% reinvest. por 60 meses
+      │     total_withdrawal: 100% saque
+      │     custom          : % definido pelo admin (normalizado se soma ≠ 100%)
+      │
+      ├─ withdrawalGross × platformFeePercent%  → platformFee
+      │
+      ├─ withdrawalGross - platformFee      → clientWithdrawal (saque líquido)
+      │
+      ├─ monthlyFee + platformFee           → totalGFIRemuneration
+      │
+      └─ capitalBase + reinvestment         → finalCapital
+
+NOTA: performanceFee é sempre 0 nos cálculos atuais (campo legado).
+
+PROJEÇÃO DE LONGO PRAZO (calculateProjection)
+  Usa o capital inicial como base e itera mês a mês por N meses (padrão 60),
+  acumulando o finalCapital de cada mês como capitalBase do próximo.
+  Ponto de partida: currentCapital > 0 ? currentCapital : initialInvestment
+
+COMPARATIVO DE CENÁRIOS (calculateAllScenarios)
+  Executa calculateProjection para todas as estratégias padrão em paralelo.
+  Retorna para cada: capital final, total sacado, total reinvestido,
+  total remuneração GFI, total lucro líquido.
+  Usado na página Minha Projeção do cliente e no Simulador admin (legado).
+
+SIMULADOR FIFO — MOTOR AVANÇADO
+  Parâmetros fixos no código:
+    Taxa de rendimento mensal : 12,5% a.m.
+    Teto do pacote            : value × 2,5
+    Denominações              : $1.000 | $600 | $100
+    Taxa de saque             : 10%
+
+  Ciclo de vida de um pacote:
+    Criado (valor: $1.000, teto: $2.500, amortizado: $0)
+        ↓ rendimento mensal = $1.000 × 12,5% = $125 → amortiza o pacote
+        ↓ (após ~20 meses: amortizado ≥ $2.500)
+    Finalizado (não gera mais rendimento)
+
+  Conversão de investimento em pacotes (greedy):
+    Tenta comprar $1.000 primeiro, depois $600, depois $100.
+    O que sobrar fica como pendingCash.
+
+  Estratégias do Simulador FIFO:
+    full_reinvest    → 100% Reinvestimento
+    hybrid           → % saque / % reinvest. (configurável)
+    fixed_withdrawal → Saque fixo líquido mensal (com reajuste periódico opcional)
+    phased           → Fase 1 (acumulação N meses) → Fase 2 (saque conforme config)
+    full_withdrawal  → 100% Saque
+
+  Override global:
+    "Iniciar 100% saque no mês X" → ignora estratégia configurada a partir desse mês
+
+  Cotação USD/BRL:
+    Campo editável manualmente + botão "Atualizar" busca em tempo real via:
+    https://economia.awesomeapi.com.br/json/last/USD-BRL
+
+
+────────────────────────────────────────────────────────────────────────────────
+7. COLEÇÕES DO FIRESTORE
+────────────────────────────────────────────────────────────────────────────────
+
+  users        → Perfis dos usuários (sem senha)
+  clients      → Cadastros dos investidores
+  closings     → Fechamentos mensais
+  audit_logs   → Log de auditoria (atualmente desativado por flag)
+  documents    → Metadados de documentos no Firebase Storage
+  settings     → Configurações do sistema
+  acceptances  → Aceites de termos e políticas
+  system_logs  → Logs permanentes de operações críticas (nunca deletados)
+
+REGRA PADRÃO DO FIRESTORE:
+  match /{document=**} {
+    allow read, write: if false;  // bloqueia tudo que não foi explicitamente permitido
+  }
+
+
+────────────────────────────────────────────────────────────────────────────────
+8. FLUXO DE AUTENTICAÇÃO — DETALHE TÉCNICO
+────────────────────────────────────────────────────────────────────────────────
+
+  [Usuário informa email+senha]
+          │
+          ▼
+  signInWithEmailAndPassword(Firebase Auth)
+          │
+          ├─ Erro Firebase → mapFirebaseError() → mensagem amigável em pt-BR
+          │
+          └─ Sucesso → uid
+                  │
+                  ▼
+          onAuthStateChanged dispara
+                  │
+                  ▼
+          getUserProfile(uid) → Firestore /users/{uid}
+                  │
+                  ├─ profile.active === false → signOut() forçado
+                  │
+                  └─ profile OK → setUser(profile) → isAuthenticated = true
+                                          │
+                                          ▼
+                              RootRedirect() → redireciona conforme role:
+                                admin_* → /admin/dashboard
+                                client/socio_view → /client/dashboard
+
+FLUXO DE AUTO-CADASTRO (/register):
+  1. createUserWithEmailAndPassword (Firebase Auth)
+  2. writeBatch atômico: users/{uid} + clients/{newId}
+  3. Audit logs (fire-and-forget, atualmente desativado)
+  → cliente criado com status 'pending' e taxas zeradas
+  → admin precisa ativar e configurar
+
+FLAG isRegisteringRef:
+  Inibe o sign-out automático durante o auto-cadastro. O onAuthStateChanged
+  dispara ao criar a conta no Auth, mas o Firestore ainda não foi escrito —
+  sem esse ref o sistema faria sign-out imediato.
+
+
+────────────────────────────────────────────────────────────────────────────────
+9. PÁGINAS E FUNCIONALIDADES
+────────────────────────────────────────────────────────────────────────────────
+
+ÁREA ADMINISTRATIVA
+
+  /admin/dashboard
+    Roles: admin_master, admin_view, socio_view
+    → KPIs: total sob gestão, clientes ativos, fechamentos pendentes/concluídos
+    → Agenda de mêsversários (próximos 60 dias + últimos 2)
+    → Gráfico de evolução mensal do capital e saques
+    → Tabela dos últimos fechamentos com status
+
+  /admin/clients
+    Roles: admin_master, admin_view, socio_view
+    → Listagem com busca por nome/e-mail/CPF
+    → Filtro por status (ativo/pendente/inativo)
+    → Exportação PDF e Excel
+    → Clicar no cliente → /admin/clients/:id
+
+  /admin/clients/:id
+    Roles: admin_master, admin_view, socio_view
+    → Detalhe completo: dados, fechamentos históricos, projeção
+
+  /admin/closing
+    Roles: admin_master, admin_view, socio_view
+    → Listagem de fechamentos com filtros por cliente e status
+    → Formulário de novo fechamento com auto-preenchimento
+    → Recalcula fee ao alterar retorno realizado
+    → Somente admin_master pode criar/editar
+
+  /admin/extract
+    Roles: admin_master, admin_view, socio_view
+    → Log de auditoria completo
+    → Botão "Limpar" somente admin_master (confirmação em 2 passos)
+
+  /admin/reports
+    Roles: admin_master, admin_view, socio_view
+    → Relatório consolidado: capital total, projeção 12m, remuneração GFI 12m
+    → Tabela por cliente com projeções individuais
+
+  /admin/simulator
+    Roles: admin_master, admin_view, socio_view
+    → Simulador FIFO completo com cotação USD/BRL em tempo real
+
+  /admin/users
+    Roles: admin_master (exclusivo)
+    → CRUD de usuários: criar, editar, excluir, ativar/desativar
+    → Vincular usuário client a um cliente cadastrado
+    → Não é possível excluir o próprio usuário logado
+
+ÁREA DO CLIENTE
+
+  /client/dashboard
+    Roles: client, socio_view
+    → Cards: Capital Inicial, Capital Atual (% vs inicial), Total Sacado, Reinvestido
+    → Gráfico de evolução
+    → Último fechamento
+    → Próxima data estimada de rendimento
+
+  /client/history
+    Roles: client, socio_view
+    → Histórico completo de fechamentos
+    → Gráfico de barras com retorno realizado por mês
+    → Tabela: Mês | Retorno | Saque | Reinvest. | Capital Final | Status
+
+  /client/projection
+    Roles: client, socio_view
+    → Projeção de 60 meses com a estratégia atual
+    → Cards: Capital Final (60m), Total Sacado (60m), Lucro Líquido (60m)
+    → Gráfico de evolução
+    → Comparativo: mostra como diferentes estratégias impactariam o patrimônio
+
+  /client/report
+    Roles: client, socio_view
+    → Relatório completo do investidor (formato imprimível)
+    → Cabeçalho com dados do cliente e logo GFI
+    → Resumo financeiro: capital inicial/atual, resultado acumulado %, saques, reinvest.
+    → Gráfico de evolução 12m
+    → Tabela de projeção mensal
+
+
+────────────────────────────────────────────────────────────────────────────────
+10. ESTRATÉGIAS DE DISTRIBUIÇÃO DE LUCRO — DETALHE
+────────────────────────────────────────────────────────────────────────────────
+
+  A distribuição incide sobre o "lucro disponível" (netProfitAfterManagement),
+  que é o lucro líquido após fee mensal e performance (sempre zero atualmente).
+
+  40_60 (padrão)
+    40% do lucro disponível → saque bruto
+    60% do lucro disponível → reinvestimento
+
+  100_12months
+    Meses 1–12  : 100% reinvestimento (saque = 0)
+    Mês 13+     : passa para regra 40/60
+
+  100_60months
+    Todo lucro reinvestido por 5 anos (máxima capitalização)
+    Saque sempre zero
+
+  total_withdrawal
+    100% do lucro disponível sacado mensalmente
+    Reinvestimento sempre zero
+
+  custom (Estratégia Personalizada)
+    Admin define withdrawalPercent + reinvestmentPercent + fullReinvestmentMonths
+    Se soma ≠ 100%, o sistema normaliza proporcionalmente:
+      scale = 100 / (withdrawalPercent + reinvestmentPercent)
+      saque efetivo    = withdrawalPercent    × scale / 100
+      reinvest efetivo = reinvestmentPercent  × scale / 100
+
+
+────────────────────────────────────────────────────────────────────────────────
+11. EXPORTAÇÃO DE DADOS
+────────────────────────────────────────────────────────────────────────────────
+
+  Arquivo: src/services/exportService.ts
+  Geração ocorre inteiramente no browser, sem servidor.
+
+  exportClientsPDF     → PDF landscape: tabela de clientes
+  exportClosingsPDF    → PDF landscape: fechamentos com valores realizados
+  exportAuditPDF       → PDF landscape: log de auditoria
+  exportClientsXLSX    → Excel: dados de clientes
+  exportClosingsXLSX   → Excel: dados de fechamentos
+
+  Cabeçalho padrão PDF: azul navy (RGB 10, 36, 99), fonte 8-9pt.
+  Nome do arquivo inclui data no formato YYYY-MM-DD.
+
+
+────────────────────────────────────────────────────────────────────────────────
+12. TIPOS E INTERFACES PRINCIPAIS
+────────────────────────────────────────────────────────────────────────────────
+
+  User
+    id, name, email, role, roles?, clientId?, permissions?,
+    avatar?, active, isDeleted?, deletedAt?, deletedBy?
+
+  Client
+    id, name, cpfCnpj?, phone?, email?
+    entryDate, initialInvestment, currentCapital
+    strategy, grossReturnPercent, platformFeePercent
+    monthlyFeePercent, monthlyFeeFixed?, monthlyFeeType?
+    monthlyFeeCalculationBase?, performanceFeePercent?
+    capitalDevolutionReinvested, customStrategyConfig?
+    status, notes?, userId?
+    createdBy, createdByName, updatedBy, updatedByName
+    createdAt, updatedAt
+
+  MonthlyClosing
+    id, clientId, clientName, referenceMonth, status, notes?
+    monthlyReturnAmount?, platformFeePercent?, platformFeeAmount?
+    monthlyFeeType?, monthlyFeePercent?, monthlyFeeFixed?, monthlyFeeAmount?
+    totalGFIRemuneration?, realizedWithdrawal, realizedReinvestment
+    capitalBeforeClosing?, capitalAfterClosing?
+    closingDate?, withdrawalFeeType?, withdrawalFeePercent?, netWithdrawal?
+    isRectification?, rectifiesClosingId?, rectificationReason?
+    completedAt?, completedBy?, completedByName?
+    reversedAt?, reversedBy?, reversedByName?, reversalReason?
+    isDeleted?, deletedAt?, deletedBy?
+    createdBy, createdByName, updatedBy, updatedByName, createdAt, updatedAt
+
+  ClosingStatus: pending | partial | completed | review | cancelled | reversed
+
+  UserRole: admin_master | admin_view | client | socio_view
+
+  Strategy: 40_60 | 100_12months | 100_60months | total_withdrawal | custom
+
+  FifoStrategy: full_reinvest | hybrid | fixed_withdrawal | phased | full_withdrawal
+
+  AuditLog
+    id, userId, userName, userEmail?, action, entityType, entityId?,
+    entityName?, description, before?, after?, metadata?, createdAt
+
+  StoredDocument
+    id, clientId, closingId?, type, name, url, storagePath,
+    sizeBytes?, createdAt, createdBy, createdByName
+
+
+────────────────────────────────────────────────────────────────────────────────
+13. PONTOS DE ATENÇÃO
+────────────────────────────────────────────────────────────────────────────────
+
+  [!] LOGS DE AUDITORIA DESATIVADOS
+      ENABLE_AUDIT_LOGS = false em auditService.ts.
+      Nenhuma operação está sendo auditada. O histórico de quem fez o quê
+      está sendo perdido. Reativar após validar custo de leituras no Firestore.
+
+  [!] PERFORMANCE FEE LEGADA
+      O campo performanceFeePercent existe nas interfaces e no banco, mas a
+      implementação atual sempre retorna performanceFee = 0. Dados históricos
+      com esse campo preenchido não são recalculados.
+
+  [!] SOFT-DELETE NÃO REMOVE DO FIREBASE AUTH
+      Ao fazer soft-delete de um usuário no Firestore, o registro no Firebase
+      Authentication NÃO é excluído. Se o usuário tentar se cadastrar novamente
+      com o mesmo e-mail, receberá "e-mail já em uso". A exclusão do Auth precisa
+      ser feita manualmente pelo console do Firebase.
+
+  [!] clearEntries É NO-OP
+      O método clearEntries no DataContext está mantido apenas por compatibilidade
+      de interface — ele não faz nada na versão atual (que usa Firestore).
+
+  [!] COTAÇÃO USD/BRL — DEPENDÊNCIA EXTERNA
+      O Simulador FIFO depende de https://economia.awesomeapi.com.br/json/last/USD-BRL.
+      Se o serviço estiver indisponível, o campo exibe o último valor manual.
+
+  [!] MIGRAÇÃO LOCALSTORAGE → FIRESTORE
+      O projeto foi originalmente concebido com localStorage (chaves _v2, _v3).
+      A versão atual usa Firestore, mas tipos e documentação ainda têm referências
+      ao modelo antigo (campos capitalBase, projectedReturn marcados como legados).
+
+
+────────────────────────────────────────────────────────────────────────────────
+14. RESUMO DAS REGRAS DE NEGÓCIO — ÍNDICE RÁPIDO
+────────────────────────────────────────────────────────────────────────────────
+
+  R01  Fee mensal % incide sobre o RETORNO BRUTO, não sobre o capital
+  R02  Fee fixo em R$ tem PRIORIDADE sobre fee percentual
+  R03  Taxa da plataforma incide EXCLUSIVAMENTE sobre o valor sacado
+  R04  Performance fee sempre ZERO nos novos cálculos (legado)
+  R05  Cliente recebe withdrawalGross - platformFee (saque líquido)
+  R06  Capital só cresce com reinvestimento; saques/taxas não reduzem
+  R07  Retorno realizado no fechamento recalcula o fee mensal percentual
+  R08  status = completed atualiza currentCapital do cliente
+  R09  Saque fixo FIFO informado como valor LÍQUIDO; sistema converte (÷0,90)
+  R10  Amortização FIFO: pacotes mais antigos são amortizados primeiro
+  R11  Pacote finalizado quando amortized >= ceiling (value × 2,5)
+  R12  Caixa pendente < $100 aguarda acúmulo para comprar novo pacote
+  R13  Auto-cadastro cria client com status pending e taxas zeradas
+  R14  Criação de usuário admin não desloga o admin atual (app secundária)
+  R15  Soft-delete é atômico: usuário + cliente vinculado inativados juntos
+  R16  Não pode haver dois fechamentos completed para o mesmo cliente+mês
+  R17  Retificação: original → review; novo → completed com isRectification=true
+  R18  Estorno só permitido para o fechamento mais recente concluído do cliente
+  R19  Usuário inativo não consegue logar (verificação pós-Auth no Firestore)
+  R20  socio_view tem dupla visão: painel admin (leitura) + área do cliente
+  R21  admin_view tem acesso de SOMENTE LEITURA estrito
+  R22  Controle de acesso em dupla camada: frontend + Firestore Rules
+  R23  Agenda de mêsversários compara apenas o DIA de entryDate
+  R24  Logs de auditoria desativados por flag ENABLE_AUDIT_LOGS = false
+
+================================================================================
+  Fim da Análise Técnica e Funcional — GFI Gestão de Investimentos
+  Gerado por: GitHub Copilot — 25/05/2026
+================================================================================

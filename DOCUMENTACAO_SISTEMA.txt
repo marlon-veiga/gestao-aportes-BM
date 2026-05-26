@@ -1,0 +1,628 @@
+================================================================================
+  GFI - GESTÃO DE INVESTIMENTOS
+  DOCUMENTAÇÃO TÉCNICA E FUNCIONAL DO SISTEMA
+  Gerado em: 24/05/2026
+================================================================================
+
+
+────────────────────────────────────────────────────────────────────────────────
+1. VISÃO GERAL
+────────────────────────────────────────────────────────────────────────────────
+
+Nome do sistema : GFI Gestão de Investimentos
+Tipo            : Progressive Web App (PWA) — instalável no celular/desktop
+Tecnologia      : React 18 + TypeScript + Vite 5 + TailwindCSS 3
+Banco de dados  : localStorage do navegador (sem servidor externo)
+Autenticação    : Validação local contra usuários armazenados no localStorage
+Ícones          : lucide-react
+Formulários     : react-hook-form
+Gráficos        : recharts
+Roteamento      : React Router v6
+
+
+────────────────────────────────────────────────────────────────────────────────
+2. CHAVES DE ARMAZENAMENTO (localStorage)
+────────────────────────────────────────────────────────────────────────────────
+
+  gfi_users_v3    → Lista de todos os usuários (com senha)
+  gfi_clients_v2  → Lista de clientes cadastrados
+  gfi_closings_v2 → Lista de fechamentos mensais
+  gfi_entries_v2  → Extrato operacional (log de ações)
+  gfi_user        → Sessão do usuário logado (sem senha)
+
+  Regra: ao alterar a versão do sufixo (v2→v3), o app inicia com dados zerados,
+  pois as chaves antigas são ignoradas. É o mecanismo de "reset de produção".
+
+
+────────────────────────────────────────────────────────────────────────────────
+3. PAPÉIS (ROLES) E PERMISSÕES
+────────────────────────────────────────────────────────────────────────────────
+
+  admin_master
+    - Acesso total ao sistema
+    - Cadastrar/editar/excluir clientes
+    - Realizar e editar fechamentos mensais
+    - Gerenciar usuários (criar, editar, excluir, alterar role)
+    - Limpar extrato operacional
+    - Acessar todos os relatórios e simuladores
+    - Único papel que pode promover um usuário para admin
+
+  admin_view
+    - Visualização somente leitura
+    - Acessa Dashboard, Clientes (sem editar), Fechamentos (sem criar), Extrato, Relatórios, Simulador
+    - NÃO pode criar/editar/excluir registros
+
+  client
+    - Acessa apenas a Área do Cliente
+    - Visualiza seu próprio dashboard, histórico, projeção e relatório
+    - Vinculado a um cliente via campo clientId
+    - NÃO acessa área administrativa
+
+  Novos cadastros via /register → entram automaticamente como "client"
+  Promoção de role: somente admin_master via /admin/users
+
+  Admin master inicial (produção):
+    E-mail : marlonvds20@outlook.com
+    Senha  : Palhoca@2020
+
+
+────────────────────────────────────────────────────────────────────────────────
+4. FLUXO DE AUTENTICAÇÃO
+────────────────────────────────────────────────────────────────────────────────
+
+  Login (/login)
+    1. Usuário informa e-mail e senha
+    2. Sistema busca em gfi_users_v3 (localStorage)
+    3. Compara e-mail (case-insensitive) e senha (case-sensitive)
+    4. Se não encontrado → erro "E-mail ou senha inválidos."
+    5. Se conta inativa → erro "Conta inativa. Entre em contato com o suporte."
+    6. Se OK → salva objeto do usuário (SEM senha) em gfi_user e redireciona
+       - admin_master / admin_view → /admin/dashboard
+       - client → /client/dashboard
+
+  Registro (/register)
+    1. Usuário informa nome, e-mail, senha e confirmação
+    2. Sistema verifica se e-mail já existe (duplicidade)
+    3. Cria usuário com role = "client" e active = true
+    4. Redireciona para /login após 2 segundos
+
+  Logout
+    - Remove gfi_user do localStorage
+    - Redireciona para /login
+
+  Proteção de rotas
+    - Rotas /admin/* exigem isAuthenticated + role admin_master ou admin_view
+    - Rotas /client/* exigem isAuthenticated + role client
+    - /login e /register redirecionam para home se já autenticado
+
+
+────────────────────────────────────────────────────────────────────────────────
+5. ESTRUTURA DE DADOS — CLIENTE
+────────────────────────────────────────────────────────────────────────────────
+
+  Campos obrigatórios:
+    id                          gerado automaticamente (c_timestamp_random)
+    name                        nome completo
+    entryDate                   data de entrada (YYYY-MM-DD)
+    initialInvestment           aporte inicial em R$
+    currentCapital              capital atual em R$ (atualizado a cada fechamento)
+    strategy                    estratégia de distribuição de lucro
+    grossReturnPercent          % retorno bruto mensal
+    platformFeePercent          % taxa da plataforma
+    monthlyFeePercent           % fee mensal sobre retorno bruto
+    performanceFeePercent       % performance sobre lucro líquido
+    capitalDevolutionReinvested boolean — devolução de 5% entra no reinvest.?
+    status                      active | pending | inactive
+    createdAt / updatedAt       timestamps ISO
+
+  Campos opcionais:
+    cpfCnpj, phone, email, notes
+    monthlyFeeFixed             fee fixo em R$ (tem prioridade sobre %)
+    customStrategyConfig        config da estratégia personalizada
+
+  Status:
+    active   → cliente ativo, aparece em projetos e relatórios
+    pending  → aguardando confirmação
+    inactive → encerrado
+
+
+────────────────────────────────────────────────────────────────────────────────
+6. ESTRATÉGIAS DE DISTRIBUIÇÃO DE LUCRO
+────────────────────────────────────────────────────────────────────────────────
+
+  A distribuição incide sobre o "lucro disponível" (após fee mensal e performance).
+
+  40_60  — 40% Saque / 60% Reinvestimento (padrão)
+    40% do lucro disponível vai para saque do cliente
+    60% do lucro disponível é reinvestido no capital
+
+  100_12months  — 100% Reinvestimento por 12 meses, depois 40/60
+    Meses 1–12 : 100% reinvestimento
+    Mês 13+    : passa para regra 40/60
+
+  100_60months  — 100% Reinvestimento por 60 meses
+    Todo lucro reinvestido por 5 anos (máxima capitalização)
+
+  total_withdrawal  — Saque Total Mensal
+    100% do lucro disponível sacado mensalmente
+    Sem reinvestimento
+
+  custom  — Estratégia Personalizada
+    Administrador define:
+      withdrawalPercent        % para saque
+      reinvestmentPercent      % para reinvestimento
+      fullReinvestmentMonths   meses iniciais de reinvestimento total (opcional)
+    Se os percentuais não somam 100, o sistema normaliza proporcionalmente.
+
+
+────────────────────────────────────────────────────────────────────────────────
+7. MOTOR DE CÁLCULO MENSAL (calculateMonthData)
+────────────────────────────────────────────────────────────────────────────────
+
+  Ordem de cálculo para cada mês:
+
+  1. Retorno Bruto
+       grossReturn = capitalBase × (grossReturnPercent / 100)
+
+  2. Fee Mensal (taxa de gestão)
+       Se monthlyFeeFixed > 0:
+         monthlyFee = monthlyFeeFixed         ← fixo em R$ tem PRIORIDADE
+       Senão:
+         monthlyFee = grossReturn × (monthlyFeePercent / 100)
+                      ← incide sobre o RETORNO BRUTO do mês (não sobre o capital)
+
+  3. Lucro Líquido
+       netProfit = grossReturn - monthlyFee
+
+  4. Performance Fee
+       performanceFee = max(0, netProfit) × (performanceFeePercent / 100)
+
+  5. Lucro Disponível ao Cliente
+       netProfitAfterManagement = max(0, netProfit - performanceFee)
+
+  6. Distribuição (conforme estratégia)
+       withdrawalGross = parcela do lucro para saque (bruto)
+       reinvestment    = parcela para reinvestimento
+
+  7. Taxa da Plataforma (cobrada APENAS sobre o valor sacado)
+       platformFee = withdrawalGross × (platformFeePercent / 100)
+
+  8. Saque Líquido (o que o cliente recebe de fato)
+       clientWithdrawal = withdrawalGross - platformFee
+
+  9. Total Remuneração GFI
+       totalGFIRemuneration = monthlyFee + performanceFee + platformFee
+
+  10. Capital Final do Mês
+       finalCapital = capitalBase + reinvestment
+
+
+────────────────────────────────────────────────────────────────────────────────
+8. FECHAMENTO MENSAL
+────────────────────────────────────────────────────────────────────────────────
+
+  Status do fechamento:
+    pending   → Pendente (default ao criar)
+    partial   → Parcial (dados incompletos)
+    completed → Concluído (atualiza capital do cliente automaticamente)
+    review    → Revisar (sinalizador de problema)
+
+  Regra de atualização de capital:
+    Quando um fechamento é salvo com status = "completed",
+    o campo currentCapital do cliente é atualizado para o valor de newCapital.
+
+  Campos do fechamento:
+    clientId / clientName       a qual cliente pertence
+    referenceMonth              "YYYY-MM" — mês de referência
+    capitalBase                 capital utilizado como base no mês
+    projectedReturn             retorno esperado (calculado pelo sistema)
+    realizedReturn              retorno efetivamente realizado (preenchido pelo admin)
+    platformFee                 taxa da plataforma cobrada no saque
+    netRealProfit               lucro líquido realizado
+    monthlyFee                  fee de gestão cobrado no mês
+    performanceFee              performance fee cobrada
+    totalGFIRemuneration        soma de todas as taxas GFI
+    realizedWithdrawal          valor sacado pelo cliente no mês
+    realizedReinvestment        valor reinvestido no mês
+    newCapital                  capital resultante (base + reinvest.)
+    notes / attachment          observações e comprovante
+
+  Auto-preenchimento do formulário:
+    Ao selecionar um cliente, o sistema calcula automaticamente:
+      - projectedReturn = capitalBase × (grossReturnPercent / 100)
+      - monthlyFee conforme regra: fixo OU % sobre retorno projetado
+      - platformFee = 0 (preenchido após confirmar o valor do saque)
+
+  Recálculo ao alterar retorno realizado:
+    Se o admin altera o campo "retorno realizado", o fee mensal percentual
+    é recalculado usando o retorno realizado (não o projetado).
+
+  Permissão: somente admin_master pode criar ou editar fechamentos.
+
+
+────────────────────────────────────────────────────────────────────────────────
+9. EXTRATO OPERACIONAL
+────────────────────────────────────────────────────────────────────────────────
+
+  Registro automático de ações no sistema. Cada entrada contém:
+    id, date, time, userId, userName, clientId?, clientName?,
+    actionType, description, amount?
+
+  Tipos de ação registrados:
+    client_registration   → Cadastro de Cliente
+    strategy_change       → Alteração de Estratégia
+    monthly_closing       → Fechamento Mensal
+    withdrawal            → Saque
+    reinvestment          → Reinvestimento / Reaporte
+    manual_adjustment     → Ajuste Manual
+    fee_change            → Alteração de Taxa
+    report_generated      → Relatório Gerado
+    capital_update        → Atualização de Capital
+
+  Limpar extrato:
+    Botão "Limpar extrato" visível SOMENTE para admin_master.
+    Requer confirmação em dois passos antes de apagar todos os registros.
+    Ação irreversível (apaga do localStorage).
+
+
+────────────────────────────────────────────────────────────────────────────────
+10. SIMULADOR FIFO (Motor Avançado)
+────────────────────────────────────────────────────────────────────────────────
+
+  Parâmetros da plataforma (fixos no código):
+    Taxa de rendimento mensal : 12,5% a.m.
+    Teto do pacote            : value × 2,5
+    Denominações de pacotes   : $1.000 | $600 | $100
+    Taxa de saque             : 10% sobre o valor bruto sacado
+
+  Lógica de Pacotes:
+    - O investimento é convertido em pacotes no formato greedy:
+      tenta comprar $1.000 primeiro, depois $600, depois $100
+    - Cada pacote gera rendimento = value × 12,5%
+    - O rendimento amortiza o pacote até atingir o teto (value × 2,5)
+    - Quando amortizado = ceiling → pacote é finalizado (status = 'finalized')
+    - Amortização segue ordem FIFO: pacotes mais antigos são amortizados primeiro
+    - Caixa pendente < $100 aguarda acúmulo para comprar novo pacote
+
+  Cálculo mensal:
+    1. income = soma(value dos pacotes ativos) × 12,5%
+    2. Aplica amortização FIFO sobre os pacotes com o income gerado
+    3. Resolve estratégia → define quanto sacar e quanto reinvestir
+    4. Se há valor para reinvestir → compra novos pacotes (greedy)
+    5. Taxa de saque aplicada: netWithdrawn = grossWithdrawn × 0,90
+    6. Aportes extras opcionais: injetados nos primeiros N meses configurados
+
+  Estratégias disponíveis no Simulador FIFO:
+    full_reinvest     → 100% Reinvestimento
+                        Todo o income compra novos pacotes
+    hybrid            → Híbrido (% saque / % reinvest.)
+                        Admin define % do income para sacar (0–100%)
+                        Restante é reinvestido
+    fixed_withdrawal  → Saque Fixo Mensal
+                        Admin informa valor LÍQUIDO desejado
+                        Sistema converte: bruto = líquido / 0,90
+                        Suporta reajuste periódico (% a cada N meses)
+                        Suporta parar o saque no mês X
+    phased            → Faseado (acumulação → saque)
+                        Fase 1: N meses de reinvestimento total
+                        Fase 2: 100% Saque | Híbrido | Saque Fixo
+    full_withdrawal   → 100% Saque
+                        Todo income é sacado mensalmente
+
+  Override global:
+    Campo "Iniciar 100% saque no mês X" → a partir desse mês, ignora a
+    estratégia configurada e saca 100% do income.
+
+  Cotação USD/BRL:
+    - Campo editável manualmente
+    - Botão "Atualizar" busca cotação em tempo real via:
+      https://economia.awesomeapi.com.br/json/last/USD-BRL
+    - Valores em BRL são exibidos como informação secundária
+
+  Exibição dos resultados:
+    - 4 cards de resumo: Patrimônio Ativo, Ganho Mensal Atual,
+      Total Sacado Líquido, Sacado Bruto Total
+    - Gráfico de linha: Capital Ativo × Rendimento × Sacado Líq.
+      (amostragem: máx. 60 pontos para performance)
+    - Tabela histórica mensal agrupada por ano (colapsável)
+      Colunas: Mês | Rendimento | Reinvestido | Sacado Líq. | Sacado Bruto |
+               Pac. Ativos | Capital Ativo | Caixa Próx.
+
+
+────────────────────────────────────────────────────────────────────────────────
+11. SIMULADOR LEGADO (Comparativo de Estratégias)
+────────────────────────────────────────────────────────────────────────────────
+
+  Acessível na área do cliente (Minha Projeção).
+  Calcula projeção para até 5 estratégias em paralelo para comparação.
+  Usa os mesmos parâmetros do cliente (taxas, capital, retorno bruto).
+  Período: 60 meses.
+
+  Função: calculateAllScenarios
+    Itera sobre todas as estratégias padrão + custom (se aplicável)
+    Retorna para cada: capital final, total sacado, total reinvestido,
+    total remuneração GFI, total lucro líquido, linhas mensais
+
+
+────────────────────────────────────────────────────────────────────────────────
+12. PROJEÇÃO DE CLIENTE (calculateProjection)
+────────────────────────────────────────────────────────────────────────────────
+
+  Calcula N meses de projeção para um cliente específico.
+  Usa currentCapital como capital base inicial (ou initialInvestment se zero).
+  Aplica todas as taxas e estratégia configuradas no cliente.
+  Retorna tabela linha-a-linha + totais acumulados.
+
+  Dados retornados por mês:
+    monthIndex, year, month, label (ex.: "Jan/2024")
+    capitalBase, grossReturn, platformFee, netProfit
+    monthlyFee, performanceFee, totalGFIRemuneration
+    netProfitAfterManagement, clientWithdrawal, reinvestment, finalCapital
+
+
+────────────────────────────────────────────────────────────────────────────────
+13. DASHBOARD ADMINISTRATIVO
+────────────────────────────────────────────────────────────────────────────────
+
+  Cards de resumo:
+    - Total sob Gestão (soma de currentCapital de clientes ativos)
+    - Total de Clientes / Clientes Ativos
+    - Projeção de Lucro Líquido (próximos meses)
+    - Total Sacado / Total Reinvestido (histórico real)
+    - Remuneração GFI (histórico real)
+    - Fechamentos Pendentes / Concluídos
+
+  Agenda de Mêsversários:
+    - Lista clientes cujo dia de entrada bate com cada dia do calendário
+    - Exibe próximos 60 dias + últimos 2 dias
+    - Destaque para o dia atual (fundo dourado)
+    - Útil para saber qual cliente tem fechamento esperado em cada data
+
+  Gráfico de Evolução:
+    - Evolução mensal do capital sob gestão e saques realizados
+
+  Últimos Fechamentos:
+    - Tabela com os fechamentos mais recentes e seus status
+
+
+────────────────────────────────────────────────────────────────────────────────
+14. ÁREA ADMINISTRATIVA — PÁGINAS
+────────────────────────────────────────────────────────────────────────────────
+
+  /admin/dashboard
+    Visão geral: KPIs, agenda, gráficos, últimos fechamentos
+
+  /admin/clients
+    Lista todos os clientes com busca por nome/e-mail/CPF
+    Filtro por status (ativo/pendente/inativo)
+    Clicar em um cliente abre /admin/clients/:id
+
+  /admin/clients/:id
+    Detalhe completo do cliente
+    Aba de histórico de fechamentos
+    Aba de projeção
+
+  /admin/clients (modal de criação/edição)
+    17 campos com dicas/tooltips explicativos
+    Campo de estratégia personalizada (aparece somente se strategy = 'custom')
+
+  /admin/closing
+    Lista todos os fechamentos com filtros por cliente e status
+    Formulário de novo fechamento com auto-preenchimento
+    Recalcula fee ao alterar retorno realizado
+
+  /admin/extract
+    Log completo de ações do sistema
+    Botão "Limpar extrato" (somente admin_master, confirmação em 2 passos)
+
+  /admin/reports
+    Visão consolidada: capital total, projeção 12m, remuneração GFI 12m
+    Tabela por cliente com projeções individuais
+    Aviso: valores são estimativas
+
+  /admin/simulator
+    Simulador FIFO completo (ver seção 10)
+
+  /admin/users
+    Gerenciamento de usuários do sistema
+    Criar, editar, excluir, ativar/desativar
+    Vincular usuário client a um cliente cadastrado
+    Não é possível excluir o próprio usuário logado
+
+
+────────────────────────────────────────────────────────────────────────────────
+15. ÁREA DO CLIENTE — PÁGINAS
+────────────────────────────────────────────────────────────────────────────────
+
+  /client/dashboard
+    Boas-vindas com nome e estratégia
+    Cards: Capital Inicial, Capital Atual (com % vs inicial), Total Sacado, Reinvestido
+    Gráfico de evolução
+    Último fechamento
+    Próxima data estimada de rendimento
+
+  /client/history
+    Histórico completo de fechamentos
+    Gráfico de barras com retorno realizado por mês
+    Tabela: Mês | Retorno | Saque | Reinvest. | Capital Final | Status
+
+  /client/projection
+    Projeção de 60 meses com a estratégia atual
+    Cards: Capital Final (60m), Total Sacado (60m), Lucro Líquido (60m)
+    Gráfico de evolução
+    Comparativo: mostra como diferentes estratégias impactariam o patrimônio
+
+  /client/report
+    Relatório completo do investidor (formato imprimível)
+    Cabeçalho com dados do cliente e logo GFI
+    Resumo financeiro: capital inicial/atual, resultado acumulado %, saques, reinvestimentos
+    Gráfico de evolução 12m
+    Tabela de projeção mensal
+
+
+────────────────────────────────────────────────────────────────────────────────
+16. GESTÃO DE USUÁRIOS
+────────────────────────────────────────────────────────────────────────────────
+
+  Campos de um usuário:
+    id, name, email, role, active, password
+    avatar (opcional)
+    clientId (obrigatório somente para role = 'client')
+
+  Regras:
+    - E-mail deve ser único no sistema
+    - Ao editar sem informar nova senha, a senha original é mantida
+    - Usuário inativo não consegue fazer login
+    - Admin_master não pode excluir a si mesmo
+    - Novos usuários via /register entram como 'client', active = true
+    - Promoção de role: somente via /admin/users pelo admin_master
+
+
+────────────────────────────────────────────────────────────────────────────────
+17. FORMATADORES (src/utils/formatters.ts)
+────────────────────────────────────────────────────────────────────────────────
+
+  formatCurrency(value)      → "R$ 1.234,56"  (pt-BR, BRL)
+  formatDate(isoDate)        → "24/05/2026"
+  formatPercent(value)       → "4,50%"
+  refMonthToLabel("2024-01") → "Jan/2024"
+  calcGrowthPercent(ini,fin) → percentual de crescimento (pode ser negativo)
+  getMonthLabel(year, month) → "Jan/2024"  (usa date-fns + locale ptBR)
+
+
+────────────────────────────────────────────────────────────────────────────────
+18. REGRAS DE NEGÓCIO — RESUMO RÁPIDO
+────────────────────────────────────────────────────────────────────────────────
+
+  [R01] Fee mensal percentual incide sobre o RETORNO BRUTO do mês,
+        não sobre o capital base.
+
+  [R02] Se monthlyFeeFixed estiver definido e > 0, ele tem PRIORIDADE
+        sobre o monthlyFeePercent (fee fixo sobrescreve o percentual).
+
+  [R03] A taxa da plataforma (platformFeePercent) incide EXCLUSIVAMENTE
+        sobre o valor sacado pelo cliente (withdrawalGross), nunca
+        sobre o retorno bruto ou capital.
+
+  [R04] A performance fee incide sobre o lucro líquido APÓS o fee mensal,
+        mas ANTES da distribuição para saque/reinvestimento.
+        Fórmula: max(0, netProfit) × performanceFeePercent%
+
+  [R05] O cliente só recebe clientWithdrawal = withdrawalGross - platformFee.
+        (o bruto já foi descontado da taxa da plataforma)
+
+  [R06] O reinvestimento aumenta o capital base. O capital final do mês é:
+        finalCapital = capitalBase + reinvestment
+        (saques e taxas NÃO reduzem o capital — apenas o reinvestimento aumenta)
+
+  [R07] No fechamento mensal, quando o admin altera o retorno realizado,
+        o fee mensal é recalculado usando o retorno realizado (não o projetado).
+
+  [R08] Quando um fechamento é marcado como "completed", o campo currentCapital
+        do cliente é atualizado automaticamente para o valor de newCapital.
+
+  [R09] No Simulador FIFO, o saque fixo é informado como valor LÍQUIDO.
+        O sistema converte para bruto: brutoNecessário = líquido / 0,90.
+        Se o income do mês for menor que o bruto necessário, saca apenas
+        o que há disponível.
+
+  [R10] Pacotes FIFO: a amortização segue ordem cronológica (FIFO).
+        Pacotes mais antigos são amortizados primeiro a cada mês.
+
+  [R11] Pacote finalizado: quando amortized >= ceiling (value × 2,5),
+        o pacote sai da lista ativa e para de gerar rendimento.
+
+  [R12] Caixa pendente: dinheiro para reinvestimento que não atinge $100
+        fica acumulado como pendingCash até poder comprar um novo pacote.
+
+  [R13] Novos usuários via auto-cadastro (/register) entram sempre como
+        role = 'client'. Somente admin_master pode promover para admin.
+
+  [R14] Admin_view tem acesso de somente leitura; não pode criar, editar
+        ou excluir nenhum registro.
+
+  [R15] A agenda de mêsversários compara apenas o DIA de entryDate com o
+        dia corrente/futuro. Clientes inativos não aparecem na agenda.
+
+
+────────────────────────────────────────────────────────────────────────────────
+19. ESTRUTURA DE ARQUIVOS DO PROJETO
+────────────────────────────────────────────────────────────────────────────────
+
+  src/
+  ├── App.tsx                     Roteamento principal + proteção de rotas
+  ├── main.tsx                    Ponto de entrada, monta providers
+  ├── index.css                   Estilos globais (Tailwind)
+  │
+  ├── contexts/
+  │   ├── AuthContext.tsx         Autenticação, sessão, roles
+  │   └── DataContext.tsx         CRUD clientes, fechamentos, extrato, usuários
+  │
+  ├── types/
+  │   └── index.ts                Todos os tipos/interfaces TypeScript
+  │
+  ├── utils/
+  │   ├── calculations.ts         Motor de cálculo (mês, projeção, FIFO, cenários)
+  │   ├── formatters.ts           Formatadores de moeda, data, percentual
+  │   └── mockData.ts             Usuário admin master inicial
+  │
+  ├── pages/
+  │   ├── Login.tsx               Tela de login
+  │   ├── Register.tsx            Tela de cadastro de novo usuário
+  │   ├── admin/
+  │   │   ├── Dashboard.tsx       Dashboard administrativo + agenda
+  │   │   ├── Clients.tsx         Lista de clientes
+  │   │   ├── ClientDetail.tsx    Detalhe de um cliente
+  │   │   ├── ClientFormModal.tsx Formulário de criação/edição de cliente
+  │   │   ├── Closing.tsx         Fechamentos mensais
+  │   │   ├── Extract.tsx         Extrato operacional
+  │   │   ├── Reports.tsx         Relatórios consolidados
+  │   │   ├── Simulator.tsx       Simulador FIFO
+  │   │   └── Users.tsx           Gestão de usuários
+  │   └── client/
+  │       ├── Dashboard.tsx       Dashboard do cliente
+  │       ├── History.tsx         Histórico de fechamentos
+  │       ├── Projection.tsx      Projeção 60 meses + cenários
+  │       └── Report.tsx          Relatório do investidor
+  │
+  └── components/
+      ├── common/
+      │   ├── Card.tsx            Cards e StatCards
+      │   ├── Button.tsx          Botão padrão com loading/ícone
+      │   ├── Input.tsx           Campo de entrada com tooltip hint
+      │   ├── Select.tsx          Select com tooltip hint
+      │   ├── Modal.tsx           Modal genérico
+      │   ├── Badge.tsx           Badges de status/role
+      │   └── Sidebar.tsx         Menu lateral (admin e cliente)
+      └── charts/
+          ├── EvolutionChart.tsx  Gráfico de linha (evolução capital)
+          └── ComparisonChart.tsx Gráfico de barras (comparativo)
+
+
+────────────────────────────────────────────────────────────────────────────────
+20. DADOS INICIAIS DO SISTEMA (PRODUÇÃO)
+────────────────────────────────────────────────────────────────────────────────
+
+  Ao iniciar com localStorage zerado, o sistema cria automaticamente:
+
+  Usuário admin master:
+    Nome  : Marlon
+    E-mail: marlonvds20@outlook.com
+    Senha : Palhoca@2020
+    Role  : admin_master
+    Ativo : Sim
+
+  Clientes    : nenhum (lista vazia)
+  Fechamentos : nenhum (lista vazia)
+  Extrato     : nenhum (lista vazia)
+
+  Para zerar todos os dados:
+    1. Abra o DevTools do navegador (F12) → Console
+    2. Execute: localStorage.clear()
+    3. Pressione F5 para recarregar
+    OU: altere os sufixos das chaves no código (método pelo código-fonte)
+
+
+================================================================================
+  Fim da documentação — GFI Gestão de Investimentos
+================================================================================

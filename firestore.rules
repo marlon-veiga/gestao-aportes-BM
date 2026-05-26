@@ -1,0 +1,153 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdminMaster() {
+      return isAuthenticated() && userDoc().role == 'admin_master';
+    }
+
+    function isAdminView() {
+      return isAuthenticated() && (
+        userDoc().role == 'admin_view' ||
+        userDoc().role == 'socio_view' ||
+        ('admin_view' in userDoc().get('roles', [])) ||
+        // cliente com permissão admin_read → acesso de consulta ao painel admin
+        (userDoc().role == 'client' && 'admin_read' in userDoc().get('permissions', []))
+      );
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        userDoc().role in ['admin_master', 'admin_view', 'socio_view'] ||
+        ('admin_master' in userDoc().get('roles', [])) ||
+        ('admin_view' in userDoc().get('roles', [])) ||
+        (userDoc().role == 'client' && 'admin_read' in userDoc().get('permissions', []))
+      );
+    }
+
+    function isClient() {
+      return isAuthenticated() && (
+        userDoc().role == 'client' ||
+        userDoc().role == 'socio_view'
+      );
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() && userDoc().active == true;
+    }
+
+    // ── Coleção: users ────────────────────────────────────────────────────────
+    match /users/{userId} {
+      // Leitura: admins leem todos; usuário lê o próprio
+      allow read: if isAuthenticated() && (isAdmin() || request.auth.uid == userId);
+
+      // Criação: apenas admin_master OU o próprio usuário criando seu perfil inicial
+      allow create: if isAdminMaster() ||
+        (request.auth.uid == userId &&
+         request.resource.data.role == 'client' &&
+         request.resource.data.active == true);
+
+      // Atualização: admin_master pode tudo EXCETO promover role a admin sem ser master
+      // Usuário pode atualizar o próprio perfil (mas não role, active, clientId)
+      allow update: if isAdminMaster() ||
+        (isAuthenticated() && request.auth.uid == userId &&
+         !request.resource.data.diff(resource.data).affectedKeys()
+           .hasAny(['role', 'active', 'clientId', 'uid']));
+
+      // Deleção: apenas admin_master
+      allow delete: if isAdminMaster();
+    }
+
+    // ── Coleção: clients ──────────────────────────────────────────────────────
+    match /clients/{clientId} {
+      // Admins leem todos; cliente lê os próprios dados
+      allow read: if isAdmin() ||
+        (isClient() && userDoc().clientId == clientId);
+
+      // Admin_master pode criar e editar livremente
+      allow update, delete: if isAdminMaster();
+
+      // Criação:
+      //   admin_master: sempre
+      //   Auto-cadastro público: usuário autenticado criando seu PRIMEIRO registro
+      //     (users/{uid} ainda não existe) e o campo userId aponta para o próprio UID
+      allow create: if isAdminMaster() ||
+        (isAuthenticated() &&
+         request.resource.data.userId == request.auth.uid &&
+         !exists(/databases/$(database)/documents/users/$(request.auth.uid)));
+    }
+
+    // ── Coleção: closings ─────────────────────────────────────────────────────
+    match /closings/{closingId} {
+      // Admins leem todos; cliente lê os próprios fechamentos
+      allow read: if isAdmin() ||
+        (isClient() && resource.data.clientId == userDoc().clientId);
+
+      // Criação e atualização: apenas admin_master
+      allow create, update: if isAdminMaster();
+
+      // Deleção: apenas admin_master (ex: reset de banco)
+      allow delete: if isAdminMaster();
+    }
+
+    // ── Coleção: audit_logs ───────────────────────────────────────────────────
+    match /audit_logs/{logId} {
+      // Apenas admins podem ler logs
+      allow read: if isAdmin();
+
+      // Admins criam qualquer log; usuário autenticado cria apenas o próprio
+      allow create: if isAdmin() ||
+        (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+
+      // Nenhum update; apenas admin_master pode deletar (ex: reset de banco)
+      allow update: if false;
+      allow delete: if isAdminMaster();
+    }
+
+    // ── Coleção: documents ────────────────────────────────────────────────────
+    match /documents/{docId} {
+      allow read: if isAdmin() ||
+        (isClient() && resource.data.clientId == userDoc().clientId);
+
+      allow create, update: if isAdminMaster();
+      allow delete: if isAdminMaster();
+    }
+
+    // ── Coleção: settings ─────────────────────────────────────────────────────
+    match /settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdminMaster();
+    }
+
+    // ── Coleção: acceptances ──────────────────────────────────────────────────
+    match /acceptances/{acceptanceId} {
+      // Usuário lê e cria os próprios aceites
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;      allow update: if false;
+      // Apenas admin_master pode deletar (ex: reset de banco)
+      allow delete: if isAdminMaster();
+    }
+
+    // ── Coleção: system_logs ─────────────────────────────────────────────────────
+    // Logs permanentes de operações críticas (reset de banco). Nunca deletados.
+    match /system_logs/{logId} {
+      allow read: if isAdminMaster();
+      allow create: if isAdminMaster();      allow update, delete: if false;
+    }
+
+    // ── Regra padrão: bloquear tudo ───────────────────────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
